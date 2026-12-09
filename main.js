@@ -373,7 +373,7 @@ class HealthDeckView extends ItemView {
     const topbar = container.createDiv({ cls: "hd-topbar" });
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
     titleWrap.createEl("span", { text: "HealthDeck", cls: "hd-title" });
-    titleWrap.createEl("span", { text: "v0.3.5", cls: "hd-version" });
+    titleWrap.createEl("span", { text: "v0.3.7", cls: "hd-version" });
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
