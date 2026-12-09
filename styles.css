@@ -604,3 +604,9 @@
     font-size: 16px;
   }
 }
+
+.hd-quick-dose-btn {
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}

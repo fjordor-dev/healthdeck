@@ -137,6 +137,34 @@ function renderTrackMultiPicker(parent, settings, initialList, onChange) {
   return wrap;
 }
 
+function addDaysISO(baseISO, days) {
+  const clean = String(baseISO || "").trim() || todayISO();
+  const parts = clean.split("-").map(Number);
+  const dt = parts.length === 3
+    ? new Date(parts[0], parts[1] - 1, parts[2])
+    : new Date();
+  dt.setDate(dt.getDate() + Number(days || 0));
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function inferFrequencyDays(freqStr) {
+  const f = String(freqStr || "").toLowerCase().trim();
+  if (!f) return null;
+  if (/\b(biweekly|every\s*2\s*weeks?|varannan)\b/.test(f)) return 14;
+  if (/\b(weekly|every\s*week|1x\/week|once\s*a\s*week|varje\s*vecka)\b/.test(f)) return 7;
+  if (/\b(monthly|every\s*month|varje\s*m\u00e5nad)\b/.test(f)) return 30;
+  const weekMatch = f.match(/(?:every|var)\s*(\d+)(?::e|:a)?\s*(?:weeks?|veck\w*)/);
+  if (weekMatch) return Number(weekMatch[1]) * 7;
+  const dayMatch = f.match(/(?:every|var)\s*(\d+)(?::e|:a)?\s*(?:days?|dag\w*)/);
+  if (dayMatch) return Number(dayMatch[1]);
+  const monthMatch = f.match(/(?:every|var)\s*(\d+)(?::e|:a)?\s*(?:months?|m\u00e5nad\w*)/);
+  if (monthMatch) return Number(monthMatch[1]) * 30;
+  return null;
+}
+
 function todayISO() {
   const d = new Date();
   const y = d.getFullYear();
@@ -345,7 +373,7 @@ class HealthDeckView extends ItemView {
     const topbar = container.createDiv({ cls: "hd-topbar" });
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
     titleWrap.createEl("span", { text: "HealthDeck", cls: "hd-title" });
-    titleWrap.createEl("span", { text: "v0.3.4", cls: "hd-version" });
+    titleWrap.createEl("span", { text: "v0.3.5", cls: "hd-version" });
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
@@ -542,7 +570,21 @@ class HealthDeckView extends ItemView {
     if (d.next_dose_date) card.createDiv({ text: `Next dose: ${d.next_dose_date}`, cls: "hd-card-sub" });
     const foot = card.createDiv({ cls: "hd-card-foot" });
     foot.createSpan({ text: d.start_date ? `Started: ${d.start_date}` : "" });
-    foot.createSpan({ text: formatConditionLabel(d.condition, this.plugin.settings) });
+    if (isActive && (d.next_dose_date || inferFrequencyDays(d.frequency) !== null)) {
+      const quickDoseBtn = foot.createEl("button", {
+        text: "✓ Log Dose",
+        cls: "hd-pill hd-quick-dose-btn",
+        attr: { title: "Log dose taken today and advance next dose date" }
+      });
+      quickDoseBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await this.logMedicationDose(item, todayISO());
+        const mainWrap = this.containerEl.querySelector(".hd-main");
+        if (mainWrap) await this.refreshSelection(mainWrap, item.path);
+      });
+    } else {
+      foot.createSpan({ text: formatConditionLabel(d.condition, this.plugin.settings) });
+    }
     card.addEventListener("click", () => this.toggleSelect(item));
   }
 
@@ -724,6 +766,26 @@ class HealthDeckView extends ItemView {
     });
 
     if (d.type === "medication") {
+      if ((d.status || "active") === "active") {
+        const doseBox = panel.createDiv({ cls: "hd-field-group" });
+        const stepDays = inferFrequencyDays(d.frequency);
+        doseBox.createEl("label", {
+          text: stepDays ? `Quick Dose Log (auto-advances +${stepDays}d)` : "Quick Dose Log",
+          cls: "hd-label"
+        });
+        const doseRow = doseBox.createDiv({ cls: "hd-field-row-2" });
+        const doseDateInp = doseRow.createEl("input", { cls: "hd-input", attr: { type: "date" } });
+        doseDateInp.value = todayISO();
+        const logDoseBtn = doseRow.createEl("button", {
+          text: "✓ Log Dose & Advance",
+          cls: "hd-btn-primary"
+        });
+        logDoseBtn.addEventListener("click", async () => {
+          await this.logMedicationDose(item, doseDateInp.value || todayISO());
+          await this.refreshSelection(mainWrap, item.path);
+        });
+      }
+
       this.addInlineInput(panel, "Medication Name", d.title || item.name, async (v) => {
         await this.updateFrontmatterField(item, "title", v);
       });
@@ -1011,6 +1073,35 @@ class HealthDeckView extends ItemView {
       if (line.startsWith("- ")) logs.push(line.slice(2));
     }
     return logs;
+  }
+
+  async logMedicationDose(item, doseDateISO = null) {
+    const takenDate = String(doseDateISO || "").trim() || todayISO();
+    const d = item.data || {};
+    const stepDays = inferFrequencyDays(d.frequency);
+    let nextDate = "";
+
+    await this.app.fileManager.processFrontMatter(item.file, (fm) => {
+      fm.last_dose_date = takenDate;
+      if (stepDays !== null) {
+        nextDate = addDaysISO(takenDate, stepDays);
+        fm.next_dose_date = nextDate;
+      }
+    });
+
+    const dosePart = d.dose ? ` (${d.dose})` : "";
+    const nextPart = nextDate ? ` → Next: ${nextDate}` : "";
+    await this.appendClinicalLog(item.file, `- **${takenDate}**: Dose taken${dosePart}${nextPart}`);
+
+    if (this.plugin.settings.mirrorToDailyNote) {
+      await this.plugin.mirrorToDailyNote(`[[${item.name}]] — Dose taken${dosePart}`);
+    }
+
+    new Notice(
+      nextDate
+        ? `Logged ${d.title || item.name} (${takenDate}) — Next: ${nextDate}`
+        : `Logged ${d.title || item.name} (${takenDate})`
+    );
   }
 
   async appendClinicalLog(file, entryLine) {
