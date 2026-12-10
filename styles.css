@@ -610,3 +610,81 @@
   font-size: 11px;
   font-weight: 600;
 }
+
+/* Daily Medication Checklist & Split-Dose Schedule */
+.hd-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+.hd-checklist-head .hd-section-title {
+  margin: 0;
+}
+.hd-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.hd-check-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.hd-check-item:hover {
+  border-color: var(--interactive-accent);
+}
+.hd-check-item.is-checked {
+  opacity: 0.68;
+}
+.hd-check-item.is-checked .hd-check-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.hd-check-box {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--interactive-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.hd-check-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hd-check-title {
+  font-weight: 600;
+  font-size: 0.95em;
+}
+.hd-check-sub {
+  font-size: 0.82em;
+  color: var(--text-muted);
+}
+.hd-sched-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.hd-sched-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hd-sched-slot-row {
+  display: grid;
+  grid-template-columns: 1.1fr 78px 1fr 28px;
+  gap: 6px;
+  align-items: center;
+}
+.hd-sched-time {
+  text-align: center;
+}

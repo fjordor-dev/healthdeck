@@ -1,7 +1,7 @@
 {
   "id": "healthdeck",
   "name": "HealthDeck",
-  "version": "0.3.7",
+  "version": "0.3.9",
   "minAppVersion": "1.5.0",
   "description": "A local-first personal health and chronic condition journal for medications, lab trends, doctor visits, referrals, and flare tracking.",
   "author": "fjordor-dev",

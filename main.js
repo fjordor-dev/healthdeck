@@ -137,6 +137,96 @@ function renderTrackMultiPicker(parent, settings, initialList, onChange) {
   return wrap;
 }
 
+function formatScheduleSummary(schedule) {
+  if (!Array.isArray(schedule) || schedule.length === 0) return "";
+  return schedule.map((s) => `${s.dose || ""} ${s.label || ""}`.trim()).filter(Boolean).join(", ");
+}
+
+function nowHHMM() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function escapeRegExp(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildDoseCheckRegex(dateISO, slot) {
+  const label = escapeRegExp((slot.label || "Dose").trim());
+  const dosePart = slot.dose ? `\\s*\\(${escapeRegExp(String(slot.dose).trim())}\\)` : "(?:\\s*\\([^)]*\\))?";
+  return new RegExp(`^-\\s*\\[([xX])\\]\\s*${escapeRegExp(dateISO)}(?:\\s+(\\d{2}:\\d{2}))?\\s*\\|\\s*${label}${dosePart}\\s*$`, "m");
+}
+
+function renderScheduleEditor(container, scheduleList, defaultDose, onChange) {
+  const wrap = container.createDiv({ cls: "hd-sched-editor" });
+  const presetsRow = wrap.createDiv({ cls: "hd-pills", attr: { style: "margin-bottom: 8px;" } });
+  const slotsWrap = wrap.createDiv({ cls: "hd-sched-slots" });
+
+  const redraw = () => {
+    slotsWrap.empty();
+    scheduleList.forEach((slot, idx) => {
+      const row = slotsWrap.createDiv({ cls: "hd-sched-slot-row" });
+      const lblInp = row.createEl("input", {
+        cls: "hd-input",
+        attr: { type: "text", placeholder: "Morning", value: slot.label || "" }
+      });
+      lblInp.value = slot.label || "";
+      lblInp.addEventListener("change", async () => {
+        scheduleList[idx].label = lblInp.value.trim();
+        await onChange(scheduleList);
+      });
+
+      const timeInp = row.createEl("input", {
+        cls: "hd-input hd-sched-time",
+        attr: { type: "text", placeholder: "08:00", value: slot.time || "" }
+      });
+      timeInp.value = slot.time || "";
+      timeInp.addEventListener("change", async () => {
+        scheduleList[idx].time = timeInp.value.trim();
+        await onChange(scheduleList);
+      });
+
+      const doseInp = row.createEl("input", {
+        cls: "hd-input",
+        attr: { type: "text", placeholder: "25 mg", value: slot.dose || "" }
+      });
+      doseInp.value = slot.dose || "";
+      doseInp.addEventListener("change", async () => {
+        scheduleList[idx].dose = doseInp.value.trim();
+        await onChange(scheduleList);
+      });
+
+      const delBtn = row.createEl("button", {
+        type: "button",
+        text: "\u00d7",
+        cls: "hd-btn-icon",
+        attr: { title: "Remove slot" }
+      });
+      delBtn.addEventListener("click", async () => {
+        scheduleList.splice(idx, 1);
+        redraw();
+        await onChange(scheduleList);
+      });
+    });
+  };
+
+  for (const [lbl, tm] of [["Morning", "08:00"], ["Lunch", "12:00"], ["Evening", "20:00"], ["Bedtime", "22:00"]]) {
+    const b = presetsRow.createEl("button", {
+      type: "button",
+      text: `+ ${lbl}`,
+      cls: "hd-pill"
+    });
+    b.addEventListener("click", async () => {
+      scheduleList.push({ label: lbl, time: tm, dose: defaultDose || "" });
+      redraw();
+      await onChange(scheduleList);
+    });
+  }
+
+  redraw();
+  return wrap;
+}
+
 function addDaysISO(baseISO, days) {
   const clean = String(baseISO || "").trim() || todayISO();
   const parts = clean.split("-").map(Number);
@@ -373,7 +463,7 @@ class HealthDeckView extends ItemView {
     const topbar = container.createDiv({ cls: "hd-topbar" });
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
     titleWrap.createEl("span", { text: "HealthDeck", cls: "hd-title" });
-    titleWrap.createEl("span", { text: "v0.3.7", cls: "hd-version" });
+    titleWrap.createEl("span", { text: "v0.3.9", cls: "hd-version" });
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
@@ -476,7 +566,7 @@ class HealthDeckView extends ItemView {
     }
   }
 
-  renderOverview(parent) {
+  async renderOverview(parent) {
     const meds = this.getFilteredItems("medication").filter((m) => (m.data.status || "active") === "active");
     const labs = this.getFilteredItems("lab").sort((a, b) => String(b.data.date || "").localeCompare(String(a.data.date || "")));
     const visits = this.getFilteredItems("visit").sort((a, b) => String(b.data.date || "").localeCompare(String(a.data.date || "")));
@@ -488,6 +578,8 @@ class HealthDeckView extends ItemView {
     this.createStatCard(stats, "Lab Entries", String(labs.length), labs[0] ? `Latest: ${labs[0].data.date || "-"}` : "No labs yet");
     this.createStatCard(stats, "Open Referrals", String(openReferrals.length), "Pending or booked");
     this.createStatCard(stats, "Flare / Symptom Logs", String(flares.length), flares[0] ? `Latest: ${flares[0].data.date || "-"}` : "No symptom logs yet");
+
+    await this.renderDailyMedChecklist(parent, meds);
 
     parent.createEl("h3", { text: "Active Medications", cls: "hd-section-title" });
     if (meds.length === 0) {
@@ -564,7 +656,8 @@ class HealthDeckView extends ItemView {
       text: isActive ? "Active" : "Stopped",
       cls: `hd-badge ${isActive ? "hd-badge-ok" : "hd-badge-neutral"}`
     });
-    const medMeta = [d.dose, d.frequency].filter(Boolean).join(" \u00b7 ");
+    const schedSummary = formatScheduleSummary(d.schedule);
+    const medMeta = [schedSummary || d.dose, d.frequency].filter(Boolean).join(" \u00b7 ");
     card.createDiv({ text: medMeta, cls: "hd-card-meta" });
     if (d.indication) card.createDiv({ text: `Indication: ${d.indication}`, cls: "hd-card-sub" });
     if (d.next_dose_date) card.createDiv({ text: `Next dose: ${d.next_dose_date}`, cls: "hd-card-sub" });
@@ -821,6 +914,19 @@ class HealthDeckView extends ItemView {
       this.addInlineInput(panel, "Indication", d.indication || "", async (v) => {
         await this.updateFrontmatterField(item, "indication", v);
       });
+
+      const schedGrp = panel.createDiv({ cls: "hd-field-group" });
+      schedGrp.createEl("label", {
+        text: "Daily Dose Schedule (e.g. 25 mg Morning, 75 mg Evening)",
+        cls: "hd-label"
+      });
+      const currentSched = Array.isArray(d.schedule) ? d.schedule.map((s) => ({ ...s })) : [];
+      renderScheduleEditor(schedGrp, currentSched, d.dose || "", async (updatedList) => {
+        const clean = updatedList.filter((s) => (s.label || "").trim() || (s.dose || "").trim());
+        await this.updateFrontmatterField(item, "schedule", clean);
+        const mainWrapEl = this.containerEl.querySelector(".hd-main");
+        if (mainWrapEl) await this.refreshSelection(mainWrapEl, item.path);
+      });
     } else if (d.type === "lab") {
       const row1 = panel.createDiv({ cls: "hd-field-row-2" });
       this.addInlineInput(row1, "Biomarker", d.biomarker || "", async (v) => {
@@ -1073,6 +1179,125 @@ class HealthDeckView extends ItemView {
       if (line.startsWith("- ")) logs.push(line.slice(2));
     }
     return logs;
+  }
+
+  async renderDailyMedChecklist(parent, activeMeds) {
+    const today = todayISO();
+    const rows = [];
+
+    for (const med of activeMeds) {
+      const sched = Array.isArray(med.data.schedule) ? med.data.schedule : [];
+      if (sched.length === 0) continue;
+      let content = "";
+      try {
+        content = await this.app.vault.cachedRead(med.file);
+      } catch (e) {}
+
+      sched.forEach((slot, idx) => {
+        const rx = buildDoseCheckRegex(today, slot);
+        const match = content.match(rx);
+        rows.push({
+          med,
+          slot,
+          idx,
+          checked: Boolean(match),
+          checkedTime: match && match[2] ? match[2] : ""
+        });
+      });
+    }
+
+    if (rows.length === 0) return;
+
+    rows.sort((a, b) => String(a.slot.time || "99:99").localeCompare(String(b.slot.time || "99:99")));
+    const doneCount = rows.filter((r) => r.checked).length;
+
+    const headRow = parent.createDiv({ cls: "hd-checklist-head" });
+    headRow.createEl("h3", { text: "Today's Med Checklist", cls: "hd-section-title" });
+    headRow.createSpan({
+      text: `${doneCount} / ${rows.length} taken`,
+      cls: `hd-badge ${doneCount === rows.length ? "hd-badge-ok" : "hd-badge-neutral"}`
+    });
+
+    const listEl = parent.createDiv({ cls: "hd-checklist" });
+    for (const row of rows) {
+      const itemEl = listEl.createDiv({ cls: `hd-check-item ${row.checked ? "is-checked" : ""}` });
+      const cb = itemEl.createEl("input", { type: "checkbox", cls: "hd-check-box" });
+      cb.checked = row.checked;
+      cb.style.pointerEvents = "none";
+
+      const info = itemEl.createDiv({ cls: "hd-check-info" });
+      const titleTxt = `${row.med.data.title || row.med.name}${row.slot.dose ? ` \u00b7 ${row.slot.dose}` : ""}`;
+      info.createDiv({ text: titleTxt, cls: "hd-check-title" });
+
+      const subParts = [
+        row.slot.label || "Dose",
+        row.slot.time ? `(${row.slot.time})` : "",
+        row.checked ? `\u00b7 Taken ${row.checkedTime || "today"}` : ""
+      ].filter(Boolean);
+      info.createDiv({ text: subParts.join(" "), cls: "hd-check-sub" });
+
+      let busy = false;
+      itemEl.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (busy) return;
+        busy = true;
+        try {
+          await this.toggleScheduledDoseCheck(row.med, row.idx, !row.checked);
+          const mainWrap = this.containerEl.querySelector(".hd-main");
+          if (mainWrap) await this.renderBody(mainWrap);
+        } finally {
+          busy = false;
+        }
+      });
+    }
+  }
+
+  async toggleScheduledDoseCheck(item, targetSlotIdx, markChecked) {
+    const today = todayISO();
+    const nowStr = nowHHMM();
+    const sched = Array.isArray(item.data.schedule) ? item.data.schedule : [];
+
+    await this.app.vault.process(item.file, (content) => {
+      const checkedTimes = new Map();
+      sched.forEach((slot, idx) => {
+        const rx = buildDoseCheckRegex(today, slot);
+        const m = content.match(rx);
+        if (m) checkedTimes.set(idx, m[2] || nowStr);
+      });
+
+      if (markChecked) {
+        checkedTimes.set(targetSlotIdx, nowStr);
+      } else {
+        checkedTimes.delete(targetSlotIdx);
+      }
+
+      const lines = sched.map((slot, idx) => {
+        const lbl = (slot.label || "Dose").trim();
+        const dosePart = slot.dose ? ` (${String(slot.dose).trim()})` : "";
+        if (checkedTimes.has(idx)) {
+          return `- [x] ${today} ${checkedTimes.get(idx)} | ${lbl}${dosePart}`;
+        }
+        return `- [ ] ${today} | ${lbl}${dosePart}`;
+      });
+
+      const sectionBlock = `## Daily Schedule\n${lines.join("\n")}`;
+
+      let cleaned = content.replace(/\n*##\s+Daily Schedule[\s\S]*?(?=\n##\s+|$)/g, "");
+      cleaned = cleaned.replace(/##\s+Dose Log[^\n]*\n?/g, (hdr) => `${hdr.trim()}\n`);
+      cleaned = cleaned
+        .split("\n")
+        .filter((l) => !/^-\s*\[[xX ]\]\s*\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*\|/.test(l.trim()))
+        .join("\n")
+        .trimEnd();
+
+      return `${cleaned}\n\n${sectionBlock}\n`;
+    });
+
+    const slotObj = sched[targetSlotIdx];
+    if (markChecked && slotObj) {
+      new Notice(`Checked off: ${item.data.title || item.name} (${(slotObj.label || "Dose").trim()})`);
+    }
   }
 
   async logMedicationDose(item, doseDateISO = null) {
@@ -1400,6 +1625,13 @@ class AddHealthEntryModal extends Modal {
       new Setting(contentEl).setName("Start Date").addText((t) => { t.inputEl.type = "date"; t.setValue(s.date).onChange((v) => { s.start_date = v; this.updatePreview(); }); });
       new Setting(contentEl).setName("Next Dose / Infusion Date").addText((t) => { t.inputEl.type = "date"; t.onChange((v) => { s.next_dose_date = v; this.updatePreview(); }); });
       new Setting(contentEl).setName("Indication").addText((t) => t.setPlaceholder("Reason for prescription").onChange((v) => { s.indication = v; this.updatePreview(); }));
+      s.schedule = Array.isArray(s.schedule) ? s.schedule : [];
+      const schedSetting = new Setting(contentEl)
+        .setName("Daily Dose Schedule (optional)")
+        .setDesc("Split doses like 25 mg Morning, 75 mg Evening for Today's Checklist");
+      renderScheduleEditor(schedSetting.controlEl, s.schedule, s.dose || "", () => {
+        this.updatePreview();
+      });
     } else if (this.entryType === "visit") {
       s.category = s.category || "visit";
       s.status = s.status || "completed";
@@ -1525,6 +1757,7 @@ class AddHealthEntryModal extends Modal {
         start_date: s.start_date || s.date,
         next_dose_date: s.next_dose_date || "",
         indication: s.indication || "",
+        schedule: Array.isArray(s.schedule) ? s.schedule.filter((x) => (x.label || "").trim() || (x.dose || "").trim()) : [],
         condition: condList,
         attachments: attachmentLinks
       };
@@ -1911,7 +2144,7 @@ module.exports = class HealthDeckPlugin extends Plugin {
       lines.push(
         "## Active Medications",
         ...(activeMeds.length
-          ? activeMeds.map((m) => `- **${m.data.title || m.name}** \u2014 ${m.data.dose || ""} (${m.data.frequency || ""}) | Since: ${m.data.start_date || "-"} | Indication: ${m.data.indication || "-"}`)
+          ? activeMeds.map((m) => `- **${m.data.title || m.name}** \u2014 ${formatScheduleSummary(m.data.schedule) || m.data.dose || ""} (${m.data.frequency || ""}) | Since: ${m.data.start_date || "-"} | Indication: ${m.data.indication || "-"}`)
           : ["- None listed"]),
         ""
       );
