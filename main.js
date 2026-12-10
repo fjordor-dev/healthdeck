@@ -463,7 +463,7 @@ class HealthDeckView extends ItemView {
     const topbar = container.createDiv({ cls: "hd-topbar" });
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
     titleWrap.createEl("span", { text: "HealthDeck", cls: "hd-title" });
-    titleWrap.createEl("span", { text: "v0.3.9", cls: "hd-version" });
+    titleWrap.createEl("span", { text: "v0.3.10", cls: "hd-version" });
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
@@ -1190,7 +1190,7 @@ class HealthDeckView extends ItemView {
       if (sched.length === 0) continue;
       let content = "";
       try {
-        content = await this.app.vault.cachedRead(med.file);
+        content = await this.app.vault.read(med.file);
       } catch (e) {}
 
       sched.forEach((slot, idx) => {
@@ -1213,7 +1213,7 @@ class HealthDeckView extends ItemView {
 
     const headRow = parent.createDiv({ cls: "hd-checklist-head" });
     headRow.createEl("h3", { text: "Today's Med Checklist", cls: "hd-section-title" });
-    headRow.createSpan({
+    const counterBadge = headRow.createSpan({
       text: `${doneCount} / ${rows.length} taken`,
       cls: `hd-badge ${doneCount === rows.length ? "hd-badge-ok" : "hd-badge-neutral"}`
     });
@@ -1234,18 +1234,34 @@ class HealthDeckView extends ItemView {
         row.slot.time ? `(${row.slot.time})` : "",
         row.checked ? `\u00b7 Taken ${row.checkedTime || "today"}` : ""
       ].filter(Boolean);
-      info.createDiv({ text: subParts.join(" "), cls: "hd-check-sub" });
+      const subEl = info.createDiv({ text: subParts.join(" "), cls: "hd-check-sub" });
 
       let busy = false;
-      itemEl.addEventListener("click", async (e) => {
+      itemEl.addEventListener("pointerdown", async (e) => {
+        if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
         if (busy) return;
         busy = true;
+
+        const nextChecked = !row.checked;
+        row.checked = nextChecked;
+        cb.checked = nextChecked;
+        itemEl.toggleClass("is-checked", nextChecked);
+        const nowStr = nowHHMM();
+        const optimisticSub = [
+          row.slot.label || "Dose",
+          row.slot.time ? `(${row.slot.time})` : "",
+          nextChecked ? `\u00b7 Taken ${nowStr}` : ""
+        ].filter(Boolean);
+        subEl.setText(optimisticSub.join(" "));
+
+        const curDone = rows.filter((r) => r.checked).length;
+        counterBadge.setText(`${curDone} / ${rows.length} taken`);
+        counterBadge.className = `hd-badge ${curDone === rows.length ? "hd-badge-ok" : "hd-badge-neutral"}`;
+
         try {
-          await this.toggleScheduledDoseCheck(row.med, row.idx, !row.checked);
-          const mainWrap = this.containerEl.querySelector(".hd-main");
-          if (mainWrap) await this.renderBody(mainWrap);
+          await this.toggleScheduledDoseCheck(row.med, row.idx, nextChecked);
         } finally {
           busy = false;
         }
