@@ -1237,10 +1237,9 @@ class HealthDeckView extends ItemView {
       const subEl = info.createDiv({ text: subParts.join(" "), cls: "hd-check-sub" });
 
       let busy = false;
-      itemEl.addEventListener("pointerdown", async (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
+            itemEl.addEventListener("click", async (e) => {
         e.stopPropagation();
+              
         if (busy) return;
         busy = true;
 
